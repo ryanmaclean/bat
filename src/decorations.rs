@@ -1,14 +1,15 @@
+#[cfg(feature = "git")]
 use crate::diff::LineChange;
 use crate::printer::{Colors, InteractivePrinter};
-use ansi_term::Style;
+use nu_ansi_term::Style;
 
-#[derive(Clone)]
-pub struct DecorationText {
+#[derive(Debug, Clone)]
+pub(crate) struct DecorationText {
     pub width: usize,
     pub text: String,
 }
 
-pub trait Decoration {
+pub(crate) trait Decoration {
     fn generate(
         &self,
         line_number: usize,
@@ -16,16 +17,22 @@ pub trait Decoration {
         printer: &InteractivePrinter,
     ) -> DecorationText;
     fn width(&self) -> usize;
+
+    /// Whether `generate` expects the displayed line number rather than the
+    /// line number in the file. The two differ with `--number-nonblank`.
+    fn uses_displayed_line_number(&self) -> bool {
+        false
+    }
 }
 
-pub struct LineNumberDecoration {
+pub(crate) struct LineNumberDecoration {
     color: Style,
     cached_wrap: DecorationText,
     cached_wrap_invalid_at: usize,
 }
 
 impl LineNumberDecoration {
-    pub fn new(colors: &Colors) -> Self {
+    pub(crate) fn new(colors: &Colors) -> Self {
         LineNumberDecoration {
             color: colors.line_number,
             cached_wrap_invalid_at: 10000,
@@ -44,8 +51,16 @@ impl Decoration for LineNumberDecoration {
         continuation: bool,
         _printer: &InteractivePrinter,
     ) -> DecorationText {
+        if line_number == 0 {
+            // Blank line in number-nonblank mode: show empty space instead of a number.
+            return DecorationText {
+                text: self.color.paint(" ".repeat(self.width())).to_string(),
+                width: self.width(),
+            };
+        }
+
         if continuation {
-            if line_number > self.cached_wrap_invalid_at {
+            if line_number >= self.cached_wrap_invalid_at {
                 let new_width = self.cached_wrap.width + 1;
                 return DecorationText {
                     text: self.color.paint(" ".repeat(new_width)).to_string(),
@@ -55,7 +70,7 @@ impl Decoration for LineNumberDecoration {
 
             self.cached_wrap.clone()
         } else {
-            let plain: String = format!("{:4}", line_number);
+            let plain: String = format!("{line_number:4}");
             DecorationText {
                 width: plain.len(),
                 text: self.color.paint(plain).to_string(),
@@ -66,9 +81,14 @@ impl Decoration for LineNumberDecoration {
     fn width(&self) -> usize {
         4
     }
+
+    fn uses_displayed_line_number(&self) -> bool {
+        true
+    }
 }
 
-pub struct LineChangesDecoration {
+#[cfg(feature = "git")]
+pub(crate) struct LineChangesDecoration {
     cached_none: DecorationText,
     cached_added: DecorationText,
     cached_removed_above: DecorationText,
@@ -76,6 +96,7 @@ pub struct LineChangesDecoration {
     cached_modified: DecorationText,
 }
 
+#[cfg(feature = "git")]
 impl LineChangesDecoration {
     #[inline]
     fn generate_cached(style: Style, text: &str) -> DecorationText {
@@ -85,7 +106,7 @@ impl LineChangesDecoration {
         }
     }
 
-    pub fn new(colors: &Colors) -> Self {
+    pub(crate) fn new(colors: &Colors) -> Self {
         LineChangesDecoration {
             cached_none: Self::generate_cached(Style::default(), " "),
             cached_added: Self::generate_cached(colors.git_added, "+"),
@@ -96,6 +117,7 @@ impl LineChangesDecoration {
     }
 }
 
+#[cfg(feature = "git")]
 impl Decoration for LineChangesDecoration {
     fn generate(
         &self,
@@ -123,12 +145,12 @@ impl Decoration for LineChangesDecoration {
     }
 }
 
-pub struct GridBorderDecoration {
+pub(crate) struct GridBorderDecoration {
     cached: DecorationText,
 }
 
 impl GridBorderDecoration {
-    pub fn new(colors: &Colors) -> Self {
+    pub(crate) fn new(colors: &Colors) -> Self {
         GridBorderDecoration {
             cached: DecorationText {
                 text: colors.grid.paint("│").to_string(),
